@@ -1,0 +1,991 @@
+Import React, { useState, useEffect } from 'react';
+
+import { 
+
+  PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, 
+
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, ReferenceLine
+
+} from 'recharts';
+
+import { 
+
+  LayoutDashboard, Wallet, TrendingUp, CreditCard, Bell, 
+
+  ArrowRight, DollarSign, PiggyBank, Smartphone, Coffee, 
+
+  Home, ShoppingBag, ChevronRight, AlertTriangle, CheckCircle2,
+
+  Calendar, Zap, ShieldAlert, Target, Scissors, Layers
+
+} from 'lucide-react';
+
+
+
+// --- CORES & ESTILOS ---
+
+const COLORS = {
+
+  primary: '#059669', // Emerald 600 - Dinheiro/Sucesso
+
+  secondary: '#3B82F6', // Blue 500 - Informação
+
+  warning: '#F59E0B', // Amber 500 - Atenção
+
+  danger: '#EF4444', // Red 500 - Perigo/Gasto
+
+  dark: '#0F172A', // Slate 900
+
+  light: '#F8FAFC', // Slate 50
+
+  text: '#334155', // Slate 700
+
+  chart: {
+
+    essential: '#64748B', // Cinza para fixos
+
+    flexible: '#EF4444',  // Vermelho para cortes possíveis
+
+    investment: '#059669' // Verde para meta
+
+  }
+
+};
+
+
+
+// --- DADOS REAIS (Cenário Salário 2.5k) ---
+
+const TRANSACTIONS = [
+
+  { id: 1, title: 'Salário Líquido', amount: 2500.00, category: 'Renda', date: '05/10', type: 'income', icon: <DollarSign size={18} /> },
+
+  { id: 2, title: 'Aluguel + Cond.', amount: -1100.00, category: 'Moradia', type: 'fixed', date: '05/10', icon: <Home size={18} /> },
+
+  { id: 3, title: 'Supermercado Semanal', amount: -450.00, category: 'Essencial', type: 'fixed', date: '06/10', icon: <ShoppingBag size={18} /> },
+
+  { id: 4, title: 'Conta de Luz/Água', amount: -180.00, category: 'Contas', type: 'fixed', date: '10/10', icon: <Zap size={18} /> },
+
+  { id: 5, title: 'iFood & Lanches', amount: -420.00, category: 'Alimentação', type: 'flexible', date: 'Diversos', icon: <Coffee size={18} /> },
+
+  { id: 6, title: 'Uber/Transporte App', amount: -200.00, category: 'Transporte', type: 'flexible', date: 'Diversos', icon: <Smartphone size={18} /> },
+
+  { id: 7, title: 'Netflix + Spotify', amount: -65.90, category: 'Assinaturas', type: 'flexible', date: '15/10', icon: <Smartphone size={18} /> },
+
+];
+
+
+
+const SPENDING_SUMMARY = [
+
+  { name: 'Gastos Fixos (Não dá pra cortar)', value: 1730, color: COLORS.chart.essential, type: 'fixed' },
+
+  { name: 'Gastos Variáveis (Foco aqui)', value: 685.90, color: COLORS.chart.flexible, type: 'flexible' },
+
+];
+
+
+
+const INVESTMENT_OPPORTUNITIES = [
+
+  { 
+
+    id: 1, 
+
+    name: 'Tesouro Selic 2029', 
+
+    description: 'O mais seguro do Brasil. Ideal para sua Reserva de Emergência.',
+
+    rateLabel: 'Selic + 0,15% (Baixo IR)', 
+
+    monthlyRate: 0.0085, // ~0.85% a.m líquido realista
+
+    risk: 'Mínimo',
+
+    minAmount: 140
+
+  },
+
+  { 
+
+    id: 2, 
+
+    name: 'CDB Banco Digital', 
+
+    description: 'Rende 100% do CDI com liquidez diária.',
+
+    rateLabel: '100% do CDI (Renda Fixa)', 
+
+    monthlyRate: 0.0082, // ~0.82% a.m líquido
+
+    risk: 'Baixo',
+
+    minAmount: 1
+
+  },
+
+  { 
+
+    id: 3, 
+
+    name: 'Ações / ETFs (Ibovespa)', 
+
+    description: 'Maior potencial, mas com risco de perda. Apenas após a Reserva!',
+
+    rateLabel: '13.5% a.a. (Volátil)', 
+
+    monthlyRate: 0.011, // ~1.1% a.m conservador de longo prazo
+
+    risk: 'Alto',
+
+    minAmount: 50
+
+  }
+
+];
+
+
+
+const App = () => {
+
+  const [showAdvisor, setShowAdvisor] = useState(false);
+
+  const [simulationData, setSimulationData] = useState([]);
+
+  const [selectedPlan, setSelectedPlan] = useState(null);
+
+  const [reductionTarget, setReductionTarget] = useState(30); // Meta de corte em %
+
+  
+
+  // --- ESTADO DA RESERVA DE EMERGÊNCIA ---
+
+  const [currentReserve, setCurrentReserve] = useState(500.00); 
+
+  const income = 2500;
+
+  const totalExpenses = Math.abs(TRANSACTIONS.filter(t => t.type !== 'income').reduce((acc, curr) => acc + curr.amount, 0));
+
+  
+
+  // Goal: 3 meses de custo total (R$ 2.415 * 3) -> R$ 7.245,00
+
+  const emergencyReserveGoal = 7500.00; 
+
+  const remaining = income - totalExpenses; 
+
+  const flexibleExpenses = Math.abs(TRANSACTIONS.filter(t => t.type === 'flexible').reduce((acc, curr) => acc + curr.amount, 0));
+
+  const potentialSavings = flexibleExpenses * (reductionTarget / 100);
+
+
+
+  const reserveProgress = Math.min(100, (currentReserve / emergencyReserveGoal) * 100).toFixed(0);
+
+  const reserveMissing = emergencyReserveGoal - currentReserve;
+
+
+
+  // --- GERADOR DE PROJEÇÃO (Versão Simplificada Anterior) ---
+
+  const generateProjection = (monthlyDeposit, ratePerMonth) => {
+
+    let balance = currentReserve; // Começa com o saldo atual da reserva
+
+    const data = [];
+
+    
+
+    // 12 meses fixos
+
+    for (let month = 0; month <= 12; month++) {
+
+      if (month > 0) {
+
+        balance = (balance * (1 + ratePerMonth)) + monthlyDeposit;
+
+      }
+
+      // O campo 'investido' aqui será o total aportado + o saldo inicial
+
+      const totalAportado = currentReserve + (monthlyDeposit * month);
+
+
+
+      data.push({
+
+        month: `Mês ${month}`,
+
+        investido: totalAportado,
+
+        rendimento: balance - totalAportado,
+
+        total: Math.round(balance)
+
+      });
+
+    }
+
+    return data;
+
+  };
+
+
+
+  useEffect(() => {
+
+    // Usa a opção mais segura (Tesouro Selic) como default para a simulação
+
+    const plan = selectedPlan || INVESTMENT_OPPORTUNITIES[0];
+
+    setSimulationData(generateProjection(potentialSavings, plan.monthlyRate));
+
+  }, [potentialSavings, selectedPlan]);
+
+
+
+  const formatCurrency = (val) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
+
+
+
+  // --- COMPONENTE RESERVA DE EMERGÊNCIA ---
+
+  const EmergencyReserveCard = () => (
+
+    <div className="bg-blue-50 border border-blue-200 p-6 rounded-2xl shadow-sm">
+
+      <h3 className="font-bold text-lg text-blue-800 mb-1 flex items-center gap-2">
+
+        <Layers size={20} className="text-blue-600"/>
+
+        Reserva de Emergência
+
+      </h3>
+
+      <p className="text-sm text-blue-700 mb-4">Meta Mínima: {formatCurrency(emergencyReserveGoal)} (3 meses de custo)</p>
+
+
+
+      <div className="flex justify-between items-center mb-2">
+
+        <span className="text-sm font-semibold text-blue-800">Progresso: {reserveProgress}%</span>
+
+        <span className={`text-xs font-bold ${reserveMissing > 0 ? 'text-red-500' : 'text-emerald-500'}`}>
+
+          {reserveMissing > 0 ? `Faltam ${formatCurrency(reserveMissing)}` : 'Meta Atingida!'}
+
+        </span>
+
+      </div>
+
+      
+
+      <div className="w-full bg-blue-100 h-3 rounded-full overflow-hidden">
+
+        <div 
+
+          className="h-full rounded-full transition-all duration-500" 
+
+          style={{ width: `${reserveProgress}%`, backgroundColor: reserveMissing > 0 ? COLORS.secondary : COLORS.primary }}
+
+        ></div>
+
+      </div>
+
+      
+
+      <div className="flex justify-between text-[10px] text-blue-500 mt-2">
+
+        <span>Atual: {formatCurrency(currentReserve)}</span>
+
+        <span>Meta: {formatCurrency(emergencyReserveGoal)}</span>
+
+      </div>
+
+      
+
+      {reserveProgress < 50 && (
+
+        <p className="mt-4 text-xs text-red-600 flex items-center gap-1 font-medium">
+
+          <ShieldAlert size={14}/> Foco total na Renda Fixa até atingir 50% da meta!
+
+        </p>
+
+      )}
+
+    </div>
+
+  );
+
+
+
+  return (
+
+    <div className="min-h-screen bg-slate-50 text-slate-800 font-sans flex overflow-hidden">
+
+      
+
+      {/* SIDEBAR SIMPLIFICADA */}
+
+      <aside className="w-64 bg-slate-900 text-white hidden md:flex flex-col border-r border-slate-800">
+
+        <div className="p-6 flex items-center gap-2">
+
+          <div className="w-8 h-8 bg-emerald-500 rounded text-white flex items-center justify-center font-bold text-xl">%</div>
+
+          <span className="text-xl font-bold">Percent</span>
+
+        </div>
+
+        <nav className="flex-1 px-4 space-y-2 mt-4">
+
+          <NavItem icon={<LayoutDashboard size={20} />} label="Minha Realidade" active={true} />
+
+          <NavItem icon={<Target size={20} />} label="Metas de Corte" />
+
+          <NavItem icon={<TrendingUp size={20} />} label="Investimentos" />
+
+        </nav>
+
+        <div className="p-4 m-4 bg-slate-800 rounded-lg">
+
+          <p className="text-xs text-slate-400">Saldo Livre Atual</p>
+
+          <p className={`text-xl font-bold ${remaining < 100 ? 'text-red-400' : 'text-emerald-400'}`}>
+
+            {formatCurrency(remaining)}
+
+          </p>
+
+          <p className="text-[10px] text-slate-500 mt-1">{(remaining / income * 100).toFixed(1)}% da renda. Cuidado.</p>
+
+        </div>
+
+      </aside>
+
+
+
+      {/* CONTEÚDO PRINCIPAL */}
+
+      <main className="flex-1 overflow-y-auto">
+
+        <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-8">
+
+          
+
+          {/* CABEÇALHO DE ALERTA */}
+
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+
+            <div>
+
+              <h1 className="text-2xl font-bold text-slate-900">Olá, Lucas</h1>
+
+              <p className="text-slate-500 text-sm">Salário: <strong className="text-slate-900">R$ 2.500,00</strong> • Mês atual: <strong className="text-slate-900">Outubro</strong></p>
+
+            </div>
+
+            
+
+            {/* BARRA DE COMPROMETIMENTO DE RENDA */}
+
+            <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-sm w-full md:w-auto min-w-[300px]">
+
+              <div className="flex justify-between text-xs mb-1 font-semibold">
+
+                <span>Renda Comprometida</span>
+
+                <span className="text-red-600">{(totalExpenses/income*100).toFixed(0)}% (Crítico)</span>
+
+              </div>
+
+              <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+
+                <div 
+
+                  className="h-full bg-gradient-to-r from-emerald-500 via-yellow-400 to-red-500"
+
+                  style={{ width: `${(totalExpenses/income*100)}%` }}
+
+                ></div>
+
+              </div>
+
+              <p className="text-[10px] text-slate-500 mt-1 text-right">Ideal seria no máximo 85%</p>
+
+            </div>
+
+          </div>
+
+
+
+          {/* DASHBOARD GRID */}
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+            
+
+            {/* COLUNA 1 & 2: A REALIDADE (GRÁFICOS E EXTRATO) */}
+
+            <div className="lg:col-span-2 space-y-6">
+
+              
+
+              {/* CARD PRINCIPAL: ONDE ESTÁ O DINHEIRO */}
+
+              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+
+                <h3 className="font-bold text-lg text-slate-800 mb-1">Para onde foi o salário?</h3>
+
+                <p className="text-sm text-slate-500 mb-6">Identificamos gastos fixos vs. supérfluos.</p>
+
+                
+
+                <div className="flex flex-col sm:flex-row items-center gap-8">
+
+                  <div className="h-56 w-56 relative">
+
+                    <ResponsiveContainer width="100%" height="100%">
+
+                      <PieChart>
+
+                        <Pie data={SPENDING_SUMMARY} cx="50%" cy="50%" innerRadius={55} outerRadius={75} paddingAngle={2} dataKey="value">
+
+                          {SPENDING_SUMMARY.map((entry, index) => (
+
+                            <Cell key={`cell-${index}`} fill={entry.color} stroke="none" />
+
+                          ))}
+
+                        </Pie>
+
+                        <RechartsTooltip formatter={(val) => formatCurrency(val)} />
+
+                      </PieChart>
+
+                    </ResponsiveContainer>
+
+                    <div className="absolute inset-0 flex items-center justify-center flex-col pointer-events-none">
+
+                      <span className="text-xs text-slate-400">Total Gasto</span>
+
+                      <span className="font-bold text-slate-800 text-lg">{formatCurrency(totalExpenses)}</span>
+
+                    </div>
+
+                  </div>
+
+
+
+                  <div className="flex-1 space-y-4">
+
+                    {SPENDING_SUMMARY.map((item, idx) => (
+
+                      <div key={idx} className="flex flex-col">
+
+                        <div className="flex justify-between items-center mb-1">
+
+                          <span className={`text-sm font-bold flex items-center gap-2 ${item.type === 'fixed' ? 'text-slate-600' : 'text-red-600'}`}>
+
+                            {item.type === 'fixed' ? <Home size={14}/> : <Scissors size={14}/>}
+
+                            {item.name}
+
+                          </span>
+
+                          <span className="text-sm font-bold">{formatCurrency(item.value)}</span>
+
+                        </div>
+
+                        <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+
+                          <div 
+
+                            className="h-full rounded-full" 
+
+                            style={{ width: `${(item.value/totalExpenses)*100}%`, backgroundColor: item.color }}
+
+                          ></div>
+
+                        </div>
+
+                        <p className="text-xs text-slate-400 mt-1">
+
+                          {item.type === 'fixed' ? 'Contas obrigatórias. Difícil reduzir agora.' : 'Aqui está sua oportunidade de investir. Cortável.'}
+
+                        </p>
+
+                      </div>
+
+                    ))}
+
+                  </div>
+
+                </div>
+
+              </div>
+
+
+
+              {/* DETALHE DOS GASTOS VARIÁVEIS */}
+
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+
+                <div className="p-4 border-b border-slate-100 bg-red-50/50 flex justify-between items-center">
+
+                  <h3 className="font-bold text-red-700 flex items-center gap-2">
+
+                    <AlertTriangle size={18}/>
+
+                    Vilões do Orçamento
+
+                  </h3>
+
+                  <span className="text-xs font-semibold bg-red-100 text-red-700 px-2 py-1 rounded">Foco de Corte</span>
+
+                </div>
+
+                <div className="divide-y divide-slate-100">
+
+                  {TRANSACTIONS.filter(t => t.type === 'flexible').map(t => (
+
+                    <div key={t.id} className="p-4 flex justify-between items-center hover:bg-slate-50">
+
+                      <div className="flex items-center gap-3">
+
+                        <div className="p-2 bg-red-100 text-red-600 rounded-lg">{t.icon}</div>
+
+                        <div>
+
+                          <p className="font-semibold text-slate-800">{t.title}</p>
+
+                          <p className="text-xs text-slate-500">{t.category}</p>
+
+                        </div>
+
+                      </div>
+
+                      <div className="text-right">
+
+                        <p className="font-bold text-slate-800">{formatCurrency(t.amount)}</p>
+
+                        <p className="text-xs text-red-500">{(Math.abs(t.amount)/income*100).toFixed(1)}% do salário</p>
+
+                      </div>
+
+                    </div>
+
+                  ))}
+
+                </div>
+
+              </div>
+
+
+
+            </div>
+
+
+
+            {/* COLUNA 3: ADVISOR & AÇÃO */}
+
+            <div className="lg:col-span-1 flex flex-col gap-6">
+
+              
+
+              {/* NOVO CARD: RESERVA DE EMERGÊNCIA */}
+
+              <EmergencyReserveCard />
+
+
+
+              {/* CALL TO ACTION CARD */}
+
+              <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-xl flex-1 flex flex-col relative overflow-hidden">
+
+                 <div className="absolute -top-10 -right-10 w-40 h-40 bg-emerald-500/20 rounded-full blur-3xl"></div>
+
+                 
+
+                 <div className="mb-6">
+
+                   <div className="inline-flex items-center gap-2 bg-emerald-500/20 text-emerald-400 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide mb-3">
+
+                     <TrendingUp size={12} />
+
+                     Consultor Financeiro
+
+                   </div>
+
+                   <h3 className="text-xl font-bold leading-tight mb-2">Seu Foco: {formatCurrency(potentialSavings)} por mês.</h3>
+
+                   <p className="text-slate-300 text-sm">
+
+                     Seu potencial de economia está nos gastos flexíveis. Vamos cortar e aplicar.
+
+                   </p>
+
+                 </div>
+
+
+
+                 <div className="bg-slate-800 rounded-xl p-4 mb-6 border border-slate-700">
+
+                   <div className="flex justify-between items-center mb-2">
+
+                     <span className="text-sm text-slate-400">Meta de Corte: {reductionTarget}%</span>
+
+                     <span className="text-emerald-400 font-bold">{formatCurrency(potentialSavings)}/mês</span>
+
+                   </div>
+
+                   <input 
+
+                     type="range" 
+
+                     min="10" 
+
+                     max="50" 
+
+                     value={reductionTarget} 
+
+                     onChange={(e) => setReductionTarget(e.target.value)}
+
+                     className="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-emerald-500"
+
+                   />
+
+                   <div className="flex justify-between text-[10px] text-slate-500 mt-1">
+
+                     <span>Leve (10%)</span>
+
+                     <span>Agressivo (50%)</span>
+
+                   </div>
+
+                 </div>
+
+
+
+                 <button 
+
+                   onClick={() => setShowAdvisor(true)}
+
+                   className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-lg shadow-emerald-900/50 transition-all transform hover:scale-[1.02] flex items-center justify-center gap-2 mt-auto"
+
+                 >
+
+                   Ver Plano de Ação & Simular
+
+                   <ArrowRight size={18}/>
+
+                 </button>
+
+              </div>
+
+
+
+            </div>
+
+          </div>
+
+        </div>
+
+      </main>
+
+
+
+      {/* MODAL DO PLANO DE AÇÃO */}
+
+      {showAdvisor && (
+
+        <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+
+          <div className="bg-white rounded-2xl w-full max-w-5xl h-[90vh] md:h-auto overflow-hidden shadow-2xl flex flex-col md:flex-row">
+
+            
+
+            {/* LADO ESQUERDO: O PLANO PRÁTICO */}
+
+            <div className="w-full md:w-1/2 p-8 bg-slate-50 border-r border-slate-200 overflow-y-auto">
+
+              <h2 className="text-2xl font-bold text-slate-900 mb-2">Seu Plano de Ação: {formatCurrency(potentialSavings)}</h2>
+
+              <p className="text-slate-500 text-sm mb-6">Esta é a quantia que você "criou" para investir. Agora, a ordem de prioridade é esta:</p>
+
+
+
+              <div className="space-y-4 mb-8">
+
+                <ActionStep 
+
+                  number="1" 
+
+                  title="Reserva de Emergência (Prioridade Máxima)" 
+
+                  text={`Aporte ${formatCurrency(potentialSavings)} nos investimentos de BAIXO RISCO até chegar a ${formatCurrency(emergencyReserveGoal)}.`} 
+
+                />
+
+                <ActionStep 
+
+                  number="2" 
+
+                  title="Ataque os Vilões" 
+
+                  text={`Reduza R$ ${potentialSavings.toFixed(2)} por mês. Comece cortando R$200 do iFood e R$50 do Uber.`} 
+
+                />
+
+                <ActionStep 
+
+                  number="3" 
+
+                  title="Renda Variável (Depois da Reserva)" 
+
+                  text="Você só deve considerar a opção 'Alto Risco' após acumular pelo menos 50% da sua Reserva de Emergência." 
+
+                  isLast={true}
+
+                />
+
+              </div>
+
+
+
+              <h3 className="font-bold text-slate-800 mb-3 text-sm uppercase tracking-wide">Onde aplicar seu corte mensal?</h3>
+
+              <div className="space-y-3">
+
+                {INVESTMENT_OPPORTUNITIES.map((opp) => (
+
+                  <div 
+
+                    key={opp.id}
+
+                    onClick={() => setSelectedPlan(opp)}
+
+                    className={`p-4 rounded-xl border cursor-pointer transition-all hover:shadow-md ${
+
+                      selectedPlan?.id === opp.id 
+
+                        ? 'border-emerald-500 bg-emerald-50 ring-1 ring-emerald-500' 
+
+                        : 'border-slate-200 bg-white hover:border-emerald-300'
+
+                    } ${opp.risk === 'Alto' && reserveProgress < 50 ? 'opacity-50 cursor-not-allowed' : ''}`}
+
+                  >
+
+                    <div className="flex justify-between items-start mb-1">
+
+                      <span className="font-bold text-slate-800">{opp.name}</span>
+
+                      <span className={`font-bold text-sm px-2 py-0.5 rounded ${opp.risk === 'Alto' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>{opp.rateLabel}</span>
+
+                    </div>
+
+                    <p className="text-xs text-slate-500 mb-2">{opp.description}</p>
+
+                    <div className="flex gap-3 text-[10px] text-slate-400 font-medium uppercase">
+
+                      <span>Risco: {opp.risk}</span>
+
+                      <span>Mínimo: {formatCurrency(opp.minAmount)}</span>
+
+                    </div>
+
+                  </div>
+
+                ))}
+
+                {reserveProgress < 50 && (
+
+                   <p className="text-xs text-red-600 mt-2 text-center font-medium">
+
+                     *Opções de Alto Risco estão bloqueadas até você ter 50% da Reserva.
+
+                   </p>
+
+                )}
+
+              </div>
+
+            </div>
+
+
+
+            {/* LADO DIREITO: O RESULTADO MATEMÁTICO */}
+
+            <div className="w-full md:w-1/2 p-8 bg-white flex flex-col">
+
+              <div className="flex justify-between items-start mb-6">
+
+                <div>
+
+                  <h3 className="font-bold text-lg text-slate-800">Projeção de 1 Ano</h3>
+
+                  <p className="text-sm text-slate-500">Poupando <strong>{formatCurrency(potentialSavings)}</strong> todo mês em: <strong className="text-emerald-600">{selectedPlan?.name || 'Tesouro Selic'}</strong></p>
+
+                </div>
+
+                <button onClick={() => setShowAdvisor(false)} className="text-slate-400 hover:text-slate-600">
+
+                  Fechar
+
+                </button>
+
+              </div>
+
+
+
+              <div className="flex-1 min-h-[200px] bg-slate-50 rounded-xl border border-slate-100 p-4 mb-6 relative">
+
+                 <ResponsiveContainer width="100%" height="100%">
+
+                    <AreaChart data={simulationData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+
+                      <defs>
+
+                        <linearGradient id="colorTotal" x1="0" y1="0" x2="0" y2="1">
+
+                          <stop offset="5%" stopColor="#059669" stopOpacity={0.2}/>
+
+                          <stop offset="95%" stopColor="#059669" stopOpacity={0}/>
+
+                        </linearGradient>
+
+                      </defs>
+
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+
+                      <XAxis dataKey="month" hide={true} />
+
+                      <YAxis tick={{fontSize: 10}} tickFormatter={(val) => `R$${val}`} stroke="#94a3b8" />
+
+                      <RechartsTooltip formatter={(val) => formatCurrency(val)} />
+
+                      <Area type="monotone" dataKey="total" stroke="#059669" strokeWidth={3} fillOpacity={1} fill="url(#colorTotal)" />
+
+                      <Area type="monotone" dataKey="investido" stroke="#94a3b8" strokeWidth={2} strokeDasharray="5 5" fill="transparent" />
+
+                      {/* Linha de Referência: Meta da Reserva de Emergência */}
+
+                      <ReferenceLine y={emergencyReserveGoal} stroke="#3B82F6" strokeDasharray="3 3" label={{ position: 'top', value: 'Meta Reserva', fill: '#3B82F6', fontSize: 10 }} />
+
+                    </AreaChart>
+
+                  </ResponsiveContainer>
+
+              </div>
+
+
+
+              <div className="bg-emerald-50 p-5 rounded-xl border border-emerald-100">
+
+                <div className="flex justify-between items-end mb-2">
+
+                  <span className="text-sm text-emerald-800 font-medium">Você terá acumulado:</span>
+
+                  <span className="text-3xl font-bold text-emerald-700">
+
+                    {formatCurrency(simulationData[simulationData.length - 1]?.total || 0)}
+
+                  </span>
+
+                </div>
+
+                <div className="h-px bg-emerald-200 my-3"></div>
+
+                <div className="flex justify-between text-sm">
+
+                  <span className="text-emerald-800">Total de Juros Ganhos:</span>
+
+                  <span className="font-bold text-emerald-700">
+
+                    +{formatCurrency(simulationData[simulationData.length - 1]?.rendimento || 0)}
+
+                  </span>
+
+                </div>
+
+                <p className="text-[10px] text-emerald-600 mt-3 text-center">
+
+                  *Valores aproximados. Renda Variável (Ações) tem rentabilidade incerta e pode ser menor.
+
+                </p>
+
+              </div>
+
+
+
+              <button className="w-full mt-4 py-3 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg transition-colors">
+
+                Aceitar Desafio e Começar
+
+              </button>
+
+            </div>
+
+
+
+          </div>
+
+        </div>
+
+      )}
+
+
+
+    </div>
+
+  );
+
+};
+
+
+
+// --- COMPONENTES UI ---
+
+const NavItem = ({ icon, label, active }) => (
+
+  <div className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-colors ${active ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800/50'}`}>
+
+    {icon}
+
+    <span className="font-medium text-sm">{label}</span>
+
+  </div>
+
+);
+
+
+
+const ActionStep = ({ number, title, text, isLast }) => (
+
+  <div className="flex gap-4 relative">
+
+    {!isLast && <div className="absolute left-[15px] top-8 bottom-[-16px] w-0.5 bg-slate-200"></div>}
+
+    <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm shrink-0 border border-emerald-200 z-10">
+
+      {number}
+
+    </div>
+
+    <div className="pb-6">
+
+      <h4 className="font-bold text-slate-800 text-sm">{title}</h4>
+
+      <p className="text-sm text-slate-500 mt-1 leading-relaxed">{text}</p>
+
+    </div>
+
+  </div>
+
+);
+
+
+
+export default App;
